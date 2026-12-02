@@ -29,8 +29,8 @@
         <form action="<?= base_url('login') ?>" method="POST" class="space-y-4">
             <?= csrf_field() ?>
             <div>
-                <label for="email" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Alamat Email</label>
-                <input type="email" id="email" name="email" value="<?= old('email') ?>" required placeholder="nama@simagang.ac.id" 
+                <label for="login" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">NIM atau Alamat Email</label>
+                <input type="text" id="login" name="login" value="<?= old('login') ?? old('email') ?>" required placeholder="Masukkan NIM atau email" 
                     class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition-colors">
             </div>
 
@@ -45,27 +45,40 @@
             </button>
         </form>
 
-        <!-- Quick Login Demo Buttons (For Testing 6 Roles) -->
+        <!-- Link Aktivasi Mahasiswa Baru -->
+        <div class="mt-4 pt-3 text-center border-t border-slate-100">
+            <p class="text-xs text-slate-500">
+                Mahasiswa baru belum punya akun? 
+                <a href="<?= base_url('aktivasi') ?>" class="text-blue-600 hover:text-blue-800 font-semibold underline ml-1">
+                    Aktivasi Akun di Sini &rarr;
+                </a>
+            </p>
+        </div>
+
+        <!-- Quick Login Demo Buttons (For Testing Existing Roles) -->
         <div class="mt-6 pt-5 border-t border-slate-100">
             <p class="text-xs font-semibold text-slate-400 uppercase tracking-wider text-center mb-3">Akun Uji Coba (Quick Demo)</p>
             <div class="grid grid-cols-2 gap-1.5 text-xs">
-                <button type="button" onclick="fillDemo('mahasiswa@simagang.ac.id')" class="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-left transition font-medium">
-                    🎓 Mahasiswa
+                <button type="button" onclick="fillDemo('mahasiswa@simagang.ac.id')" class="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-left transition font-medium flex items-center gap-1.5">
+                    <span>🎓</span> <span class="truncate">Mahasiswa (Raja Aizin)</span>
                 </button>
-                <button type="button" onclick="fillDemo('tu@simagang.ac.id')" class="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-left transition font-medium">
-                    📁 Staf TU
+                <button type="button" onclick="fillDemo('tu@simagang.ac.id')" class="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-left transition font-medium flex items-center gap-1.5">
+                    <span>📁</span> <span class="truncate">Staf TU (Siti Aminah)</span>
                 </button>
-                <button type="button" onclick="fillDemo('kaprodi@simagang.ac.id')" class="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-left transition font-medium">
-                    🏛️ Kaprodi
+                <button type="button" onclick="fillDemo('kaprodi@simagang.ac.id')" class="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-left transition font-medium flex items-center gap-1.5">
+                    <span>🏛️</span> <span class="truncate">Kaprodi (Feri Irawan)</span>
                 </button>
-                <button type="button" onclick="fillDemo('dosbem@simagang.ac.id')" class="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-left transition font-medium">
-                    👨‍🏫 Dosen (Ahmad Fauzi)
+                <button type="button" onclick="fillDemo('dosbem@simagang.ac.id')" class="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-left transition font-medium flex items-center gap-1.5">
+                    <span>👨‍🏫</span> <span class="truncate">Dospem (Ferdi C.)</span>
                 </button>
-                <button type="button" onclick="fillDemo('dosenmk@simagang.ac.id')" class="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-left transition font-medium">
-                    👩‍🏫 Dosen (Rina W.)
+                <button type="button" onclick="fillDemo('dosenmk@simagang.ac.id')" class="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-left transition font-medium flex items-center gap-1.5">
+                    <span>👩‍🏫</span> <span class="truncate">Dosen MK (Nurfalinda)</span>
                 </button>
-                <button type="button" onclick="fillDemo('wadek1@simagang.ac.id')" class="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-left transition font-medium">
-                    👔 Wadek 1
+                <button type="button" onclick="fillDemo('wadek1@simagang.ac.id')" class="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-left transition font-medium flex items-center gap-1.5">
+                    <span>👔</span> <span class="truncate">Wadek 1 (Prof. Bambang)</span>
+                </button>
+                <button type="button" onclick="fillDemo('admin@simagang.ac.id')" class="col-span-2 px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-center transition font-medium flex items-center justify-center gap-1.5">
+                    <span>⚡</span> <span>Administrator Sistem</span>
                 </button>
             </div>
         </div>
@@ -73,9 +86,11 @@
 </div>
 
 <script>
-    function fillDemo(email) {
-        document.getElementById('email').value = email;
-        document.getElementById('password').value = 'password123';
+    function fillDemo(identifier) {
+        const loginInput = document.getElementById('login') || document.getElementById('email');
+        const passInput  = document.getElementById('password');
+        if (loginInput) loginInput.value = identifier;
+        if (passInput) passInput.value = 'password123';
     }
 </script>
 <?= $this->endSection() ?>

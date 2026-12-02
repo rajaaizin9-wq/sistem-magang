@@ -13,6 +13,9 @@ $routes->get('/', function() {
 $routes->get('login', 'Auth::login');
 $routes->post('login', 'Auth::attemptLogin');
 $routes->get('logout', 'Auth::logout');
+$routes->get('aktivasi', 'Auth::aktivasi');
+$routes->post('aktivasi/cek-nim', 'Auth::cekNimAktivasi');
+$routes->post('aktivasi/proses', 'Auth::prosesAktivasi');
 
 // Protected Routes (Memerlukan Filter Auth)
 $routes->group('', ['filter' => 'auth'], static function ($routes) {
@@ -72,6 +75,7 @@ $routes->group('', ['filter' => 'auth'], static function ($routes) {
     // Modul 3 & 4: Kaprodi (Role: kaprodi)
     $routes->group('kaprodi', ['filter' => 'role:kaprodi'], static function ($routes) {
         $routes->get('penentuan-pembimbing', 'Kaprodi\PenentuanPembimbing::index');
+        $routes->get('penentuan-pembimbing/search-dosen', 'Kaprodi\PenentuanPembimbing::searchDosen');
         $routes->get('penentuan-pembimbing/detail/(:num)', 'Kaprodi\PenentuanPembimbing::detail/$1');
         $routes->post('penentuan-pembimbing/assign/(:num)', 'Kaprodi\PenentuanPembimbing::assign/$1');
 
@@ -80,8 +84,6 @@ $routes->group('', ['filter' => 'auth'], static function ($routes) {
         $routes->get('konversi/detail/(:num)', 'Kaprodi\Konversi::detail/$1');
 
         // Modul Kelola Role Dosen
-        $routes->get('dosen', 'Kaprodi\Dosen::index');
-        $routes->post('dosen/update-role/(:num)', 'Kaprodi\Dosen::updateRole/$1');
     });
 
     // Modul 3, 4 & 5: Dosen Pembimbing (Role: dosen / dosen_pembimbing)
@@ -150,6 +152,20 @@ $routes->group('', ['filter' => 'auth'], static function ($routes) {
         $routes->post('(:segment)/save', 'Admin\Users::save/$1');
         $routes->post('(:segment)/save/(:num)', 'Admin\Users::save/$1/$2');
         $routes->post('(:segment)/delete/(:num)', 'Admin\Users::delete/$1/$2');
+    });
+
+    // Admin: Kelola Role & Akun Dosen
+    $routes->group('admin/dosen', ['filter' => 'role:admin'], static function ($routes) {
+        $routes->get('/', 'Admin\Dosen::index');
+        $routes->post('update-role/(:num)', 'Admin\Dosen::updateRole/$1');
+        $routes->post('set-password/(:num)', 'Admin\Dosen::setPassword/$1');
+        $routes->post('sync', 'Admin\Dosen::sync');
+    });
+
+    // Admin: Kelola Akun Mahasiswa (Ubah Password)
+    $routes->group('admin/mahasiswa', ['filter' => 'role:admin'], static function ($routes) {
+        $routes->get('/', 'Admin\Mahasiswa::index');
+        $routes->post('set-password/(:num)', 'Admin\Mahasiswa::setPassword/$1');
     });
 
     // Admin: Kelola Komponen Penilaian Instansi

@@ -4,6 +4,9 @@ namespace App\Controllers;
 
 use App\Models\UserModel;
 use App\Models\LecturerModel;
+use App\Models\StudentModel;
+use App\Models\ProgramStudyModel;
+use App\Services\AkademikApiService;
 
 class Auth extends BaseController
 {
@@ -28,7 +31,7 @@ class Auth extends BaseController
     public function attemptLogin()
     {
         $rules = [
-            'email'    => 'required|valid_email',
+            'login'    => 'required|min_length[3]',
             'password' => 'required|min_length[6]',
         ];
 
@@ -36,17 +39,17 @@ class Auth extends BaseController
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
-        $email    = $this->request->getPost('email');
-        $password = $this->request->getPost('password');
+        $loginInput = $this->request->getPost('login') ?? $this->request->getPost('email');
+        $password   = (string)$this->request->getPost('password');
 
-        $user = $this->userModel->findByEmail($email);
+        $user = $this->userModel->findByEmailOrNim((string)$loginInput);
 
         if (!$user) {
-            return redirect()->back()->withInput()->with('error', 'Email atau password yang Anda masukkan salah.');
+            return redirect()->back()->withInput()->with('error', 'NIM/Email atau password yang Anda masukkan salah.');
         }
 
         if (!password_verify($password, $user['password'])) {
-            return redirect()->back()->withInput()->with('error', 'Email atau password yang Anda masukkan salah.');
+            return redirect()->back()->withInput()->with('error', 'NIM/Email atau password yang Anda masukkan salah.');
         }
 
         // Cek apakah user adalah dosen dan memiliki tugas struktural sebagai wadek 1
@@ -114,5 +117,142 @@ class Auth extends BaseController
     {
         session()->destroy();
         return redirect()->to('/login')->with('success', 'Anda telah berhasil keluar dari sistem.');
+    }
+
+    /**
+     * Halaman Aktivasi Akun Mahasiswa Mandiri berbasis API Akademik (Skenario B)
+     */
+    public function aktivasi()
+    {
+        if (session()->get('isLoggedIn')) {
+            return redirect()->to('/dashboard');
+        }
+
+        return view('auth/aktivasi', [
+            'title' => 'Aktivasi Akun Mahasiswa - SIMAGANG',
+        ]);
+    }
+
+    /**
+     * Endpoint AJAX untuk verifikasi NIM ke API Akademik Pusat
+     */
+    public function cekNimAktivasi()
+    {
+        $nim = trim((string)$this->request->getPost('nim'));
+        if ($nim === '') {
+            return $this->response->setJSON([
+                'success' => false,
+                'message' => 'NIM wajib diisi.',
+            ]);
+        }
+
+        // 1. Cek apakah NIM sudah terdaftar di SIMAGANG
+        $studentModel = new StudentModel();
+        $existing = $studentModel->where('nim', $nim)->first();
+        if ($existing) {
+            return $this->response->setJSON([
+                'success'            => false,
+                'already_registered' => true,
+                'message'            => 'NIM ' . esc($nim) . ' sudah terdaftar dan aktif di SIMAGANG. Silakan langsung login.',
+            ]);
+        }
+
+        // 2. Hubungi API Akademik Pusat
+        $api = new AkademikApiService();
+        $mhs = $api->getMahasiswaByNim($nim);
+
+        if (!$mhs) {
+            $lastRes = $api->getLastResponse();
+            $msg = $lastRes['message'] ?? 'NIM tidak ditemukan di Pangkalan Data Akademik Kampus.';
+            return $this->response->setJSON([
+                'success' => false,
+                'message' => $msg,
+            ]);
+        }
+
+        return $this->response->setJSON([
+            'success' => true,
+            'message' => 'Data mahasiswa terverifikasi dari Akademik Pusat.',
+            'data'    => [
+                'nim'            => $mhs['nim'],
+                'nama_mahasiswa' => $mhs['nama_mahasiswa'],
+                'program_studi'  => $mhs['program_studi'] ?? 'Teknik Informatika',
+                'angkatan'       => $mhs['angkatan'] ?? '-',
+                'email'          => $mhs['email'] ?? ($mhs['nim'] . '@mhs.kampus.ac.id'),
+            ],
+        ]);
+    }
+
+    /**
+     * Memproses penyimpanan akun mahasiswa baru hasil aktivasi API
+     */
+    public function prosesAktivasi()
+    {
+        $rules = [
+            'nim'              => 'required|min_length[4]',
+            'password'         => 'required|min_length[6]',
+            'password_confirm' => 'required|matches[password]',
+        ];
+
+        if (!$this->validate($rules)) {
+            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
+        }
+
+        $nim      = trim((string)$this->request->getPost('nim'));
+        $password = (string)$this->request->getPost('password');
+        $phone    = trim((string)$this->request->getPost('phone'));
+
+        $studentModel = new StudentModel();
+        if ($studentModel->where('nim', $nim)->first()) {
+            return redirect()->to('/login')->with('info', 'Akun dengan NIM tersebut sudah aktif. Silakan masuk.');
+        }
+
+        // Verifikasi ke API Akademik Pusat
+        $api = new AkademikApiService();
+        $mhs = $api->getMahasiswaByNim($nim);
+
+        if (!$mhs) {
+            return redirect()->back()->withInput()->with('error', 'Verifikasi gagal: NIM tidak ditemukan di API Akademik Pusat.');
+        }
+
+        // Tentukan Program Studi di tabel SIMAGANG
+        $prodiModel = new ProgramStudyModel();
+        $prodiName  = $mhs['program_studi'] ?? 'Teknik Informatika';
+        $prodi      = $prodiModel->like('name', $prodiName)->first() ?? $prodiModel->first();
+        $prodiId    = $prodi['id'] ?? 1;
+
+        $email = !empty($mhs['email']) ? $mhs['email'] : ($nim . '@mhs.kampus.ac.id');
+        
+        // Jika email kebetulan duplikat di tabel users, gunakan email format NIM
+        if ($this->userModel->where('email', $email)->first()) {
+            $email = $nim . '@student.simagang.ac.id';
+        }
+
+        $db = \Config\Database::connect();
+        $db->transStart();
+
+        $userId = $this->userModel->insert([
+            'name'      => $mhs['nama_mahasiswa'],
+            'email'     => $email,
+            'password'  => password_hash($password, PASSWORD_BCRYPT),
+            'role'      => 'mahasiswa',
+            'is_active' => 1,
+        ]);
+
+        $studentModel->insert([
+            'user_id'          => $userId,
+            'nim'              => $mhs['nim'],
+            'program_study_id' => $prodiId,
+            'phone'            => $phone ?: null,
+            'address'          => null,
+        ]);
+
+        $db->transComplete();
+
+        if ($db->transStatus() === false) {
+            return redirect()->back()->withInput()->with('error', 'Gagal memproses aktivasi akun. Silakan coba kembali.');
+        }
+
+        return redirect()->to('/login')->with('success', "Aktivasi berhasil untuk {$mhs['nama_mahasiswa']}! Silakan masuk menggunakan NIM dan kata sandi Anda.");
     }
 }

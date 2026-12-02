@@ -1,11 +1,12 @@
 <?php
 
-namespace App\Controllers\Kaprodi;
+namespace App\Controllers\Admin;
 
 use App\Controllers\BaseController;
 use App\Models\LecturerModel;
 use App\Models\ProgramStudyModel;
 use App\Models\UserModel;
+use App\Services\AkademikApiService;
 
 class Dosen extends BaseController
 {
@@ -22,14 +23,8 @@ class Dosen extends BaseController
 
     public function index()
     {
-        $userId  = session()->get('userId');
-        $kaprodi = $this->lecturerModel->where('user_id', $userId)->first();
-
-        if (!$kaprodi) {
-            return redirect()->to('/dashboard')->with('error', 'Profil Kaprodi tidak ditemukan.');
-        }
-
-        $prodiId     = $kaprodi['program_study_id'];
+        $allProdis   = $this->programStudyModel->orderBy('name', 'ASC')->findAll();
+        $prodiId     = $allProdis[0]['id'] ?? 0;
         $filterProdi = $this->request->getGet('prodi');
         $search      = trim((string)$this->request->getGet('q'));
 
@@ -45,7 +40,7 @@ class Dosen extends BaseController
         if (!empty($filterProdi)) {
             $builder->where('lecturers.program_study_id', $filterProdi);
         } else {
-            // Default: tampilkan dosen di prodi Kaprodi
+            // Default: prodi pertama
             $builder->where('lecturers.program_study_id', $prodiId);
         }
 
@@ -58,18 +53,16 @@ class Dosen extends BaseController
         }
 
         $lecturers = $builder->findAll();
-        $allProdis = $this->programStudyModel->orderBy('name', 'ASC')->findAll();
 
         $data = [
             'title'        => 'Kelola Role Dosen',
-            'kaprodi'      => $kaprodi,
             'lecturers'    => $lecturers,
             'allProdis'    => $allProdis,
             'currentProdi' => $filterProdi ?: $prodiId,
             'search'       => $search,
         ];
 
-        return view('kaprodi/dosen/index', $data);
+        return view('admin/dosen/index', $data);
     }
 
     public function updateRole($lecturerId)
@@ -117,6 +110,100 @@ class Dosen extends BaseController
         $this->userModel->update($user['id'], ['role' => 'dosen']);
 
         return redirect()->back()->with('success', "Peran Wakil Dekan 1 untuk {$user['name']} berhasil dicabut. Akun kembali menjadi Dosen biasa.");
+    }
+
+    /**
+     * Mengatur / me-reset kata sandi akun dosen secara manual oleh Admin
+     */
+    public function setPassword($lecturerId)
+    {
+        $lecturer = $this->lecturerModel->find($lecturerId);
+        if (!$lecturer) {
+            return redirect()->back()->with('error', 'Data dosen tidak ditemukan.');
+        }
+
+        $user = $this->userModel->find($lecturer['user_id']);
+        if (!$user) {
+            return redirect()->back()->with('error', 'Akun user dosen tidak ditemukan.');
+        }
+
+        $newPassword = trim((string)$this->request->getPost('password'));
+        if (strlen($newPassword) < 6) {
+            return redirect()->back()->with('error', 'Kata sandi baru minimal 6 karakter.');
+        }
+
+        $this->userModel->update($user['id'], [
+            'password' => password_hash($newPassword, PASSWORD_BCRYPT),
+        ]);
+
+        return redirect()->back()->with('success', "Kata sandi untuk dosen {$user['name']} berhasil diperbarui menjadi: {$newPassword} (Silakan berikan kepada dosen).");
+    }
+
+    /**
+     * Sinkronisasi data dosen dari API Akademik Terpusat (Khusus Web UI / cPanel)
+     */
+    public function sync()
+    {
+        $prodiId = (int)$this->request->getPost('prodi_id');
+        $prodi   = $this->programStudyModel->find($prodiId);
+
+        if (!$prodi) {
+            return redirect()->back()->with('error', 'Program studi tidak valid.');
+        }
+
+        // Panggil service API Akademik
+        $api = new AkademikApiService();
+        $response = $api->getDosen([
+            'prodi' => $prodi['name'],
+            'limit' => 100,
+        ]);
+
+        if (empty($response['success']) || !isset($response['data']) || !is_array($response['data'])) {
+            $lastRes = $api->getLastResponse();
+            $msg = $lastRes['message'] ?? 'Gagal menghubungi API Akademik Pusat.';
+            return redirect()->back()->with('error', 'Sinkronisasi Gagal: ' . $msg);
+        }
+
+        $dosenList = $response['data'];
+        if (empty($dosenList)) {
+            return redirect()->back()->with('info', "Tidak ada data dosen yang ditemukan untuk prodi {$prodi['name']} di API Akademik.");
+        }
+
+        $insertedCount = 0;
+        $updatedCount  = 0;
+        $newLecturers  = [];
+
+        $db = \Config\Database::connect();
+        $db->transStart();
+
+        foreach ($dosenList as $item) {
+            $res = $this->lecturerModel->safeUpsertFromApi($item, $prodiId);
+            if ($res) {
+                if ($res['is_new']) {
+                    $insertedCount++;
+                    $newLecturers[] = [
+                        'nama'     => $res['lecturer']['name'],
+                        'nidn'     => $res['lecturer']['nidn'],
+                        'email'    => $res['lecturer']['email'],
+                        'password' => $res['temp_password'],
+                    ];
+                } else {
+                    $updatedCount++;
+                }
+            }
+        }
+
+        $db->transComplete();
+
+        if ($db->transStatus() === false) {
+            return redirect()->back()->with('error', 'Gagal memproses sinkronisasi data ke database.');
+        }
+
+        if (!empty($newLecturers)) {
+            session()->setFlashdata('synced_new_lecturers', $newLecturers);
+        }
+
+        return redirect()->back()->with('success', "Sinkronisasi selesai! {$insertedCount} dosen baru berhasil ditambahkan, dan {$updatedCount} data dosen berhasil diperbarui.");
     }
 }
 

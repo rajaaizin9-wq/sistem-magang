@@ -75,10 +75,6 @@ class Dashboard extends BaseController
                 $lecturer                   = $lecturerModel->where('user_id', $userId)->first();
                 $data['pendingAssignments'] = $internshipModel->where('status', 'ADMIN_APPROVED')->countAllResults();
                 $data['conversionCount']    = $lecturer ? count($conversionModel->getRequestsForKaprodi($lecturer['program_study_id'])) : 0;
-                $data['lecturersCount']     = $lecturer ? $lecturerModel->join('users', 'users.id = lecturers.user_id')
-                                                                        ->where('lecturers.program_study_id', $lecturer['program_study_id'])
-                                                                        ->whereIn('users.role', ['dosen', 'wadek1'])
-                                                                        ->countAllResults() : 0;
                 return view('kaprodi/dashboard', $data);
 
             case 'dosen':

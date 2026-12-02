@@ -52,18 +52,9 @@ class PenentuanPembimbing extends BaseController
 
         $internships = $builder->findAll();
 
-        $lecturers = $this->lecturerModel->select('lecturers.id, users.name, lecturers.nidn')
-                                         ->join('users', 'users.id = lecturers.user_id')
-                                         ->where('lecturers.program_study_id', $prodiId)
-                                         ->whereIn('users.role', ['dosen', 'wadek1'])
-                                         ->where('users.is_active', 1)
-                                         ->orderBy('users.name', 'ASC')
-                                         ->findAll();
-
         $data = [
             'title'       => 'Penentuan Dosen Pembimbing & Pemantauan (Kaprodi)',
             'internships' => $internships,
-            'lecturers'   => $lecturers,
             'tab'         => $tab,
         ];
 
@@ -90,14 +81,6 @@ class PenentuanPembimbing extends BaseController
                                             ->orderBy('id', 'DESC')
                                             ->first();
 
-        $lecturers = $this->lecturerModel->select('lecturers.id, users.name, lecturers.nidn')
-                                         ->join('users', 'users.id = lecturers.user_id')
-                                         ->where('lecturers.program_study_id', $kaprodi['program_study_id'])
-                                         ->whereIn('users.role', ['dosen', 'wadek1'])
-                                         ->where('users.is_active', 1)
-                                         ->orderBy('users.name', 'ASC')
-                                         ->findAll();
-
         // Pengecekan apakah status sudah diverifikasi TU sehingga Dosen Pembimbing boleh ditentukan
         $canAssign = in_array($internship['status'], ['ADMIN_APPROVED', 'SUPERVISOR_ASSIGNED', 'INTERNSHIP_ACTIVE', 'INTERNSHIP_COMPLETED', 'REPORT_SUBMITTED', 'ASSESSMENT', 'COMPLETED']);
 
@@ -106,19 +89,90 @@ class PenentuanPembimbing extends BaseController
             'internship' => $internship,
             'documents'  => $documents,
             'assignment' => $assignment,
-            'lecturers'  => $lecturers,
             'canAssign'  => $canAssign,
         ];
 
         return view('kaprodi/pembimbing/detail', $data);
     }
 
+    /**
+     * Endpoint live search pencarian dosen on-demand (kode minimal & efisien)
+     * Mengambil langsung dari API Akademik Pusat (Real-time Single Source of Truth)
+     * dengan fallback otomatis ke database lokal jika API offline.
+     */
+    public function searchDosen()
+    {
+        $userId  = session()->get('userId');
+        $kaprodi = $this->lecturerModel->where('user_id', $userId)->first();
+        if (!$kaprodi) {
+            return $this->response->setJSON([]);
+        }
+
+        $query = trim((string)$this->request->getGet('q'));
+        if (strlen($query) < 2) {
+            return $this->response->setJSON([]);
+        }
+
+        $prodiModel = new \App\Models\ProgramStudyModel();
+        $prodi = $prodiModel->find($kaprodi['program_study_id']);
+        $prodiName = $prodi['name'] ?? '';
+
+        // 1. Prioritaskan Live Search langsung ke API Akademik Pusat
+        $api = new \App\Services\AkademikApiService();
+        $response = $api->getDosen([
+            'prodi'  => $prodiName,
+            'search' => $query,
+            'limit'  => 8,
+        ]);
+
+        if (!empty($response['success']) && isset($response['data']) && is_array($response['data'])) {
+            $results = [];
+            foreach ($response['data'] as $item) {
+                $nidn = trim((string)($item['nidn'] ?? ''));
+                $name = trim((string)($item['nama_dosen'] ?? ''));
+                if ($nidn !== '' && $name !== '') {
+                    // Cari ID lokal jika sudah ada di database SIMAGANG
+                    $existing = $this->lecturerModel->where('nidn', $nidn)->first();
+                    $results[] = [
+                        'id'    => $existing['id'] ?? '',
+                        'nidn'  => $nidn,
+                        'name'  => $name,
+                        'email' => $item['email'] ?? '',
+                    ];
+                }
+            }
+            if (!empty($results)) {
+                return $this->response->setJSON($results);
+            }
+        }
+
+        // 2. Graceful Fallback: Jika API offline atau kosong, cari ke DB lokal
+        $prodiId = (int)$kaprodi['program_study_id'];
+        $localLecturers = $this->lecturerModel
+            ->select('lecturers.id, users.name, lecturers.nidn, users.email')
+            ->join('users', 'users.id = lecturers.user_id')
+            ->where('lecturers.program_study_id', $prodiId)
+            ->whereIn('users.role', ['dosen', 'wadek1'])
+            ->where('users.is_active', 1)
+            ->groupStart()
+                ->like('users.name', $query)
+                ->orLike('lecturers.nidn', $query)
+            ->groupEnd()
+            ->orderBy('users.name', 'ASC')
+            ->limit(8)
+            ->findAll();
+
+        return $this->response->setJSON($localLecturers);
+    }
+
     public function assign($id)
     {
+        $userId  = session()->get('userId');
+        $kaprodi = $this->lecturerModel->where('user_id', $userId)->first();
         $internship = $this->internshipModel->getInternshipWithDetails($id);
 
-        if (!$internship) {
-            return redirect()->back()->with('error', 'Data magang tidak valid.');
+        if (!$internship || !$kaprodi) {
+            return redirect()->back()->with('error', 'Data magang atau profil Kaprodi tidak valid.');
         }
 
         // Pengecekan backend strict: Jika belum diverifikasi TU, tolak penunjukan Dospem
@@ -127,6 +181,19 @@ class PenentuanPembimbing extends BaseController
         }
 
         $lecturerId = $this->request->getPost('lecturer_id');
+        $nidn       = trim((string)$this->request->getPost('nidn'));
+
+        // Jika dosen dipilih dari API pusat (memiliki NIDN), sinkronkan/buatkan akun lokal via Safe Upsert
+        if (!empty($nidn)) {
+            $api = new \App\Services\AkademikApiService();
+            $dosenApi = $api->getDosenByNidn($nidn);
+            if ($dosenApi) {
+                $upsertRes = $this->lecturerModel->safeUpsertFromApi($dosenApi, (int)$kaprodi['program_study_id']);
+                if ($upsertRes && isset($upsertRes['lecturer']['id'])) {
+                    $lecturerId = $upsertRes['lecturer']['id'];
+                }
+            }
+        }
 
         if (empty($lecturerId)) {
             return redirect()->back()->with('error', 'Silakan pilih Dosen Pembimbing terlebih dahulu.');
@@ -140,7 +207,7 @@ class PenentuanPembimbing extends BaseController
                                                ->first();
 
         if (!$selectedLecturer) {
-            return redirect()->back()->with('error', 'Dosen yang dipilih tidak valid.');
+            return redirect()->back()->with('error', 'Dosen yang dipilih tidak valid atau belum aktif.');
         }
 
         // Hapus penugasan lama jika ada, buat penugasan baru
@@ -149,7 +216,7 @@ class PenentuanPembimbing extends BaseController
         $this->assignmentModel->insert([
             'internship_id' => $id,
             'lecturer_id'   => $lecturerId,
-            'assigned_by'   => session()->get('userId'),
+            'assigned_by'   => $userId,
             'status'        => 'PENDING',
         ]);
 
@@ -162,6 +229,6 @@ class PenentuanPembimbing extends BaseController
         send_notification($selectedLecturer['user_id'], 'Penugasan Pembimbing Magang', 'Anda ditugaskan oleh Kaprodi membimbing mahasiswa ' . $internship['student_name'] . ' (' . $internship['nim'] . ') di ' . $internship['company_name'] . '.', 'dosen-pembimbing/pemantauan-logbook');
         send_notification($internship['user_id'], 'Dosen Pembimbing Ditetapkan', 'Dosen pembimbing magang Anda telah ditetapkan: ' . $selectedLecturer['lecturer_name'] . '. Menunggu konfirmasi kesediaan.', 'mahasiswa/pendaftaran');
 
-        return redirect()->to('/kaprodi/penentuan-pembimbing')->with('success', 'Dosen Pembimbing berhasil ditentukan. Menunggu konfirmasi kesediaan dari Dosen terkait.');
+        return redirect()->to('/kaprodi/penentuan-pembimbing')->with('success', 'Dosen Pembimbing (' . $selectedLecturer['lecturer_name'] . ') berhasil ditetapkan.');
     }
 }

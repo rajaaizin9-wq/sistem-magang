@@ -17,10 +17,5 @@
         <div class="text-3xl font-bold text-slate-900 mt-2"><?= $conversionCount ?? 0 ?></div>
         <p class="text-xs text-slate-500 mt-1">Mahasiswa prodi mengajukan konversi &rarr;</p>
     </a>
-    <a href="<?= base_url('kaprodi/dosen') ?>" class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm hover:border-indigo-300 transition block">
-        <div class="text-xs font-semibold text-indigo-600 uppercase tracking-wider">Kelola Role Dosen</div>
-        <div class="text-3xl font-bold text-slate-900 mt-2"><?= $lecturersCount ?? 0 ?></div>
-        <p class="text-xs text-slate-500 mt-1">Atur penugasan Dosen / Wadek 1 &rarr;</p>
-    </a>
 </div>
 <?= $this->endSection() ?>
